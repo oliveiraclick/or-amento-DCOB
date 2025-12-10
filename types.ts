@@ -61,4 +61,8 @@ export interface ProjectState {
   features: Feature[];
   expenses: Expense[];
   settings: ProjectSettings;
+  // Metadata for local storage
+  id?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }

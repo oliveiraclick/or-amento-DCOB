@@ -3,7 +3,9 @@ import { ProjectState, ProjectSettings } from './types';
 import { FeatureEstimator } from './components/FeatureEstimator';
 import { ExpenseManager } from './components/ExpenseManager';
 import { ProposalSummary } from './components/ProposalSummary';
-import { LayoutDashboard, Wallet, FileText, Code2, Calculator, RotateCcw, Briefcase, Building2, CalendarClock, CreditCard, Layers, ShieldAlert, Sparkles, Loader2, Globe, PenTool, Settings, X } from 'lucide-react';
+import { ProjectList } from './components/ProjectList';
+import { StorageService } from './services/storageService';
+import { LayoutDashboard, Wallet, FileText, Code2, Calculator, RotateCcw, Briefcase, Building2, CalendarClock, CreditCard, Layers, ShieldAlert, Sparkles, Loader2, Globe, PenTool, Settings, X, FolderOpen } from 'lucide-react';
 import { fetchDollarRate } from './services/currencyService';
 import { suggestTechStack } from './services/aiService';
 
@@ -49,32 +51,46 @@ const TECH_OPTIONS = [
 ];
 
 export default function App() {
-  // Load from LocalStorage on initialization
+  console.log("Rendering App Component...");
+  // Load initial project (try to migrate legacy first, or load most recent, or start new)
   const [project, setProject] = useState<ProjectState>(() => {
-    const saved = localStorage.getItem('devEstimaProject');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        // Merge with initial project to ensure new fields (like branding) exist in old saves
+    console.log("App: Initializing project state...");
+    // 1. Try migration
+    try {
+      const legacy = StorageService.checkAndMigrateLegacy();
+      if (legacy) {
+        console.log("App: Legacy project found, migrating...");
+        StorageService.clearLegacy();
         return {
           ...INITIAL_PROJECT,
-          ...parsed,
-          settings: {
-            ...INITIAL_PROJECT.settings,
-            ...parsed.settings
-          }
+          ...legacy,
+          settings: { ...INITIAL_PROJECT.settings, ...legacy.settings } // Ensure settings merge
         };
-      } catch (e) {
-        console.error("Error parsing saved project", e);
-        return INITIAL_PROJECT;
       }
+
+      // 2. Try to load the most recently updated project from the list
+      console.log("App: Checking for existing projects...");
+      const projects = StorageService.listProjects();
+      if (projects.length > 0) {
+        // Sort by recency
+        const recent = projects.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
+        console.log("App: Loading recent project", recent.id);
+        const loaded = StorageService.loadProject(recent.id);
+        if (loaded) return loaded;
+      }
+    } catch (e) {
+      console.error("App: Error during initialization", e);
     }
+
+    // 3. Start fresh
+    console.log("App: Starting fresh project");
     return INITIAL_PROJECT;
   });
 
   const [activeTab, setActiveTab] = useState<'features' | 'expenses' | 'proposal'>('features');
   const [isDetectingStack, setIsDetectingStack] = useState(false);
   const [isMobileSettingsOpen, setIsMobileSettingsOpen] = useState(false);
+  const [isProjectListOpen, setIsProjectListOpen] = useState(false);
 
   // Update Exchange Rate on Mount
   useEffect(() => {
@@ -88,9 +104,18 @@ export default function App() {
     loadRate();
   }, []);
 
-  // Auto-Save to LocalStorage
+  // Auto-Save to LocalStorage via Service
   useEffect(() => {
-    localStorage.setItem('devEstimaProject', JSON.stringify(project));
+    if (project) {
+      setProject(prev => {
+        // Save returns the project with potentially updated ID/Timestamp
+        // We only want to update state if ID changed to avoid loops, 
+        // but saveProject updates timestamp every time. 
+        // Actually, we just want to save.
+        StorageService.saveProject(prev);
+        return prev;
+      });
+    }
   }, [project]);
 
   const updateSettings = (key: keyof ProjectSettings, value: any) => {
@@ -101,22 +126,30 @@ export default function App() {
   };
 
   const handleNewProject = () => {
-    if (window.confirm("Tem certeza? Isso apagará todos os dados do projeto atual.")) {
-      // Keep agency settings but reset project data
-      const currentBranding = {
-        agencyName: project.settings.agencyName,
-        agencySlogan: project.settings.agencySlogan,
-        agencyWebsite: project.settings.agencyWebsite,
-        exchangeRate: project.settings.exchangeRate
-      };
+    // Keep agency settings but reset project data
+    const currentBranding = {
+      agencyName: project.settings.agencyName,
+      agencySlogan: project.settings.agencySlogan,
+      agencyWebsite: project.settings.agencyWebsite,
+      exchangeRate: project.settings.exchangeRate
+    };
 
-      setProject({
-        ...INITIAL_PROJECT,
-        settings: {
-          ...INITIAL_PROJECT.settings,
-          ...currentBranding
-        }
-      });
+    setProject({
+      ...INITIAL_PROJECT,
+      id: undefined, // Force new ID generation on save
+      settings: {
+        ...INITIAL_PROJECT.settings,
+        ...currentBranding
+      }
+    });
+    setActiveTab('features');
+    setIsMobileSettingsOpen(false);
+  };
+
+  const handleLoadProject = (id: string) => {
+    const loaded = StorageService.loadProject(id);
+    if (loaded) {
+      setProject(loaded);
       setActiveTab('features');
       setIsMobileSettingsOpen(false);
     }
@@ -155,9 +188,14 @@ export default function App() {
           <Code2 className="text-indigo-500 w-5 h-5" />
           {activeTab === 'features' ? 'Escopo do Projeto' : activeTab === 'expenses' ? 'Despesas Cliente' : 'Proposta Final'}
         </h1>
-        <button onClick={() => setIsMobileSettingsOpen(!isMobileSettingsOpen)} className="p-1 rounded hover:bg-slate-800">
-          {isMobileSettingsOpen ? <X className="w-6 h-6" /> : <Settings className="w-6 h-6" />}
-        </button>
+        <div className="flex gap-2">
+          <button onClick={() => setIsProjectListOpen(true)} className="p-1 rounded hover:bg-slate-800 text-slate-300">
+            <FolderOpen className="w-6 h-6" />
+          </button>
+          <button onClick={() => setIsMobileSettingsOpen(!isMobileSettingsOpen)} className="p-1 rounded hover:bg-slate-800 text-slate-300">
+            {isMobileSettingsOpen ? <X className="w-6 h-6" /> : <Settings className="w-6 h-6" />}
+          </button>
+        </div>
       </div>
 
       {/* MOBILE BOTTOM NAVIGATION - MAIN TABS */}
@@ -198,13 +236,22 @@ export default function App() {
             </h1>
             <p className="text-[10px] text-slate-500 mt-0.5">Gestão de Orçamentos com IA</p>
           </div>
-          <button
-            onClick={handleNewProject}
-            className="text-slate-500 hover:text-white p-2 rounded-full hover:bg-slate-800 transition"
-            title="Novo Projeto (Resetar)"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
+          <div className="flex gap-1">
+            <button
+              onClick={() => setIsProjectListOpen(true)}
+              className="text-slate-500 hover:text-white p-2 rounded-full hover:bg-slate-800 transition"
+              title="Meus Projetos"
+            >
+              <FolderOpen className="w-4 h-4" />
+            </button>
+            <button
+              onClick={handleNewProject}
+              className="text-slate-500 hover:text-white p-2 rounded-full hover:bg-slate-800 transition"
+              title="Novo Projeto (Resetar)"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* DESKTOP NAV (Hidden on mobile, showing only in Drawer on desktop view mostly but we keep it sync) */}
@@ -614,6 +661,13 @@ export default function App() {
 
           </div>
         </div>
+        <ProjectList
+          isOpen={isProjectListOpen}
+          onClose={() => setIsProjectListOpen(false)}
+          currentProjectId={project.id}
+          onSelectProject={handleLoadProject}
+          onNewProject={handleNewProject}
+        />
       </main>
     </div>
   );
